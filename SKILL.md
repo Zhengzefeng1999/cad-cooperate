@@ -8,7 +8,7 @@ version: 0.10.0
 
 一句话：用户开着图纸，agent 通过 COM 晚绑定 + 原生命令，在**同一份活图纸**上读写；改动当场可见、默认不保存、一批改动是一步撤销。
 
-设计定位：这是**平台**不是功能集——用 14 条正交命令 + 一套写原语，让 agent 组合出任意任务；重点优化**稳定性**与**任务效率**（每命令约 0.1–0.4 s，而不是 4 s）。
+设计定位：这是**平台**不是功能集——用 14 条任务命令（另加 `serve` / `trust` 两条管理命令，共 16 条）+ 一套写原语，让 agent 组合出任意任务；重点优化**稳定性**与**任务效率**（每命令约 0.1–0.4 s，而不是 4 s）。
 
 ## 适用 / 不适用
 
@@ -45,7 +45,7 @@ powershell -File scripts\cad.ps1 <cmd> ...  # 兼容入口：复杂参数/兜底
 |---|---|---|
 | `doctor` | 环境自检：产品、进程、能力探测、E_NOTIMPL 清单 | `-Deep` 另做管道/COM/窗口 ping → `CAD_HUNG` |
 | `status` | 当前实例与文档列表、是否忙、产品、`mappedBy` | `docs[{name,fullName,saved,readOnly,count}]`、`cmdActive` |
-| `open` | 附着/新建文档；**`-Doc` 优先附着"已经开着这份图"的实例**（两族同开时也不会开第二份）；可打"〔AI接管中〕"标题标记；`-Launch` 默认把窗口显示到前台 | `-Doc <path>`、`-Launch`、`-New`、`-ReadOnly`、`-NoHint` |
+| `open` | 附着/新建文档；**`-Doc` 优先附着"已经开着这份图"的实例**（两族同开时也不会开第二份）；可打"〔AI协作〕"标题标记；`-Launch` 默认把窗口显示到前台 | `-Doc <path>`、`-Launch`、`-New`、`-ReadOnly`、`-NoHint` |
 | `hint` | 用户可见提示：系统托盘「AI」图标 + 标题前缀 + 命令行横幅 | `-Text`、`-Tray`、`-Clear` |
 | `show` | 把当前附着的 CAD 窗口显示/置前（用户第一反应"看不到窗口"时用） | 返回 `hwnd/visible/foreground` |
 | `finish` | 收尾：关本次开的文档、只退**自己起的**实例、移除托盘图标、还原标题 | `-Quit`（必须给才会退出实例）、`-SweepHidden`（清理隐藏自动化实例）、`-TimeoutSec` |
@@ -57,7 +57,7 @@ powershell -File scripts\cad.ps1 <cmd> ...  # 兼容入口：复杂参数/兜底
 接手瞬间要让用户看得见，按产品选通道：
 
 1. **系统托盘「AI」图标（推荐，跨版本可靠）**：橙色 AI 圆标常驻通知区，悬停显示 `〔AI 接管中〕<图名> - <当前步骤>`，右键「打开 CAD 窗口 / 复制接管信息 / 结束接管」；`hint -Tray` 启动，`hint -Clear`/`finish` 移除；CAD 退出或 4 小时后自动消失。新图标可能落进任务栏「^」溢出区（Windows 默认），拖到任务栏一次即常显。
-2. **窗口标题前缀 `〔AI协作〕`**：中望 Classic 16（MFC 标题栏）可显示；**ZWCAD 2025 的标题栏是自绘的（Qt），外部 `SetWindowText` 写进去但界面不重绘** —— 所以 2025 上不能依赖标题，`hint` 会如实返回 `captionVisible:false`。
+2. **窗口标题前缀 `〔AI协作〕`**：中望 Classic 16（MFC 标题栏）可显示；**ZWCAD 2025 的标题栏是自绘的（Qt），外部 `SetWindowText` 写进去但界面不重绘** —— 所以 2025 上不能依赖标题。`hint` 返回的 `captionSet` 只说明 `SetWindowText` 调用是否成功（键为 `caption`/`captionSet`/`statusBar`），**不代表界面会重绘**。
 3. **命令行横幅**：`hint` 在无标题通道时向 CAD 命令区打印带分隔线的接管横幅（注入前 `CMDECHO=0`、完成后恢复，避免刷屏）。
 
 托盘实现：`scripts/tray/CadTray.cs`（纯 ASCII 源码→`bin\tray\CadTray.exe`，WinForms `NotifyIcon`，零 COM）+ `scripts/tray.ps1`（`-Start/-Stop/-Status`）+ `scripts/tray/ui.json`（中文文案集中在此，**不要在 .ps1/.cs 里写中文**）。
@@ -85,9 +85,9 @@ powershell -File scripts\cad.ps1 <cmd> ...  # 兼容入口：复杂参数/兜底
 ]}
 ```
 - 参数：`-Items <file>` 或 `-RequestFile <full request>`；`-DryRun`（只出 plan）；`-Continue`（逐条隔离，失败只回滚该条）。
-- 语义：Pass1 只要有一条 `expect` 不符 → **整批一条不改**，报 `ANCHOR_MISSING`（带字段级 detail）；Pass3 回读不符 → `VERIFIED_FAILED` + `rolledBack:true`；锚点消失但指纹唯一匹配 → `relocated:true`。
+- 语义：Pass1 只要有一条 `expect` 不符 → **整批一条不改**，报 `ANCHOR_MISSING`（带字段级 detail）；Pass3 回读不符 → `VERIFY_FAILED` + `rolledBack:true`；锚点消失但指纹唯一匹配 → `relocated:true`。
 - 返回：`result{applied,rolledBack,failed[],items[{i,op,ok,handle,before,after,readBack}],timings}`, `undoToken`, `warnings[]`。
-- 限制：只碰模型空间；锁定/冻结图层、外部参照内实体、只读图纸一律拒绝（`READONLY_DOC`/`XREF_SKIPPED`）。
+- 限制：只碰模型空间；只读图纸报 `READONLY_DOC`；锁定 / 冻结 / 关闭图层上的实体在 Pass1 被锚点校验拒绝、报 `ANCHOR_MISSING`（detail 指明 layer 字段）；外部参照没有专门检查，不要假设已被处理。
 
 `section`：按模型 JSON 画断面图（单序列或多序列历年套绘）
 - 参数：`-Data <model.json>`、`-DryRun`；模型里含 `params{scale,paper,origin,labelEvery,...}`、`series[{label,points,waterLevels,style}]`。
@@ -176,7 +176,7 @@ powershell -File scripts\cad.ps1 <cmd> ...  # 兼容入口：复杂参数/兜底
 | `ANCHOR_MISSING` / `ANCHOR_RELOCATED` | 锚点不成立 / 已重定位 | 重取句柄；`relocated:true` 表示按指纹唯一匹配 |
 | `BUSY` / `BUSY_TIMEOUT` | CAD 正在命令中/有模态框 | 请用户按 Esc；或调 `-BusyTimeout` |
 | `CMD_STATE_POLLUTED` | 提示符被坏命令污染 | 发送 Esc/清场后重试 |
-| `READONLY_DOC` / `READONLY_LAYER` | 只读图纸/锁定图层 | 不写，报告用户 |
+| `READONLY_DOC` | 图纸只读 | 不写，报告用户（锁定/冻结/关闭图层走 `ANCHOR_MISSING`，detail 指明 layer） |
 | `VERIFY_FAILED` / `GEOMETRY_MISMATCH` / `TEXT_MISMATCH` | 写入后回读不符（已整体回滚） | 检查 `expect`/`set` 值 |
 | `SENDCMD_TOO_LONG` | 命令串超 2 KB | 拆批 |
 | `LISP_TEMPLATE_NOT_ASCII` / `LISP_TEMPLATE_UNBALANCED` / `LISP_TEMPLATE_UNSAFE` | 生成的 LISP 脚本没过 ASCII/括号/只读白名单校验，**未注入** | 修生成器（`LispTemplate`）；不要手写脚本 |

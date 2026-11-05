@@ -11,6 +11,8 @@
 
 > **关于截图**：本仓库不随附 CAD 界面截图——早期验收截图包含内部图纸名与本机路径，已按脱敏要求移除；验收结论与实测数字保留在正文与 `docs/` 的文字记录中。
 
+> **只想先学会怎么用？** 直接打开 **[guide.html](guide.html)**——单文件用户使用说明（中文、图文、可离线打开、可打印成 PDF），按"装它 → 五分钟上手 → 照抄任务示例 → 按错误码排障"组织；本 README 偏项目介绍与安装，`SKILL.md` 是给 agent 看的权威技术说明。
+
 > **In short (English).** A Windows CLI + agent-skill that reads and writes the *live* drawing you have open in ZWCAD (中望CAD) or AutoCAD through COM late binding. Writes are anchor-checked and read back, every batch is one undo step, nothing is saved unless you say so, and a resident daemon keeps each command at ~0.1–0.4 s. It is a **platform of primitives**, not a fixed feature set: an agent composes the 15 orthogonal commands into whatever task the user asked for.
 
 ---
@@ -191,7 +193,7 @@ python scripts\section\prepare.py --from-db <站码> --last 4 --out %TEMP%\m.jso
 .\scripts\cad.cmd entity -Items items.json        -ProgId ZWCAD.Application.16   # 真正写
 ```
 
-语义是**三趟**：Pass1 只要有一条 `expect` 不符 → **整批一条不改**（`ANCHOR_MISSING`，带字段级 detail）；Pass2 一个撤销组内写入；Pass3 逐条回读，不符 → `VERIFIED_FAILED` + `rolledBack:true`。锚点句柄消失但指纹唯一匹配时自动重定位（`relocated:true`）。
+语义是**三趟**：Pass1 只要有一条 `expect` 不符 → **整批一条不改**（`ANCHOR_MISSING`，带字段级 detail）；Pass2 一个撤销组内写入；Pass3 逐条回读，不符 → `VERIFY_FAILED` + `rolledBack:true`。锚点句柄消失但指纹唯一匹配时自动重定位（`relocated:true`）。
 
 ### 3. 图纸体检（只读，可当门禁）
 
@@ -220,7 +222,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\audit\run.ps1 -ProgI
 
 橙色 **AI** 圆标常驻通知区，悬停显示 `〔AI 接管中〕<图名> - <当前步骤>`，右键可"打开 CAD 窗口 / 复制接管信息 / 结束接管"；`hint -Clear` 与 `finish` 会移除，CAD 退出或 4 小时后自退。
 
-> 注意：**中望CAD 2025 的标题栏是自绘的（Qt），外部写入的 `〔AI协作〕` 前缀不会重绘**（Classic 16 的 MFC 标题栏可以）。所以在 2025 上请依赖**托盘徽标 + 命令行横幅**；`hint` 会如实返回 `captionVisible:false`，不承诺"标题栏会变"。
+> 注意：**中望CAD 2025 的标题栏是自绘的（Qt），外部写入的 `〔AI协作〕` 前缀不会重绘**（Classic 16 的 MFC 标题栏可以）。所以在 2025 上请依赖**托盘徽标 + 命令行横幅**；`hint` 返回的 `captionSet` 只说明 `SetWindowText` 调用是否成功，不代表界面会重绘，不承诺"标题栏会变"。
 
 ## 命令速查
 
@@ -288,7 +290,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\audit\run.ps1 -ProgI
 | **AutoCAD 2021+（SECURELOAD）** | `SECURELOAD=1` 时 LISP 文件加载（LSP/FAS/VLX/MNL）受管：未信任的 `%TEMP%` 目录会弹**模态**安全框并把 CAD 卡住。工具默认跳过注入、降级 COM 并告警 `LISP_TRUST_BLOCKED`；一次性修：`cad.cmd trust -Action addTemp`（写 TRUSTEDPATHS）。详见 [docs/autocad-2021-acceptance.md](docs/autocad-2021-acceptance.md)。 |
 | **老式 2D/3D 多段线** | `AcadPolyline.Coordinates` 是 (x,y,z) 三元组（LWPOLYLINE 才是二元组）；顶点由 COM 一次调用补齐，LISP 只出 `elevation`。 |
 | **表格 / 动态块** | COM 面缺 `AddTable`（v16）、动态块属性读写不可靠 ⇒ 表类任务建议 LISP 原生命令兜底或标记为人工。 |
-| **只碰模型空间** | 锁定/冻结图层、外部参照内实体、只读图纸一律拒绝（`READONLY_*` / `XREF_SKIPPED`）。 |
+| **只碰模型空间** | 只读图纸报 `READONLY_DOC`；锁定/冻结/关闭图层上的实体在 Pass1 被锚点校验拒绝、报 `ANCHOR_MISSING`（detail 指明 layer）；外部参照无专门检查。 |
 | **不做图上批注** | 批注/标记会进打印、工程量与外部参照 ⇒ 本项目明确不做"把注释画进图里"，改用托盘徽标与命令行横幅告知。 |
 | **透明加密** | 单位装了文档透明加密（DGS 类）时，**CAD 写出的 `.dxf` 可能是密文**、特定目录写文件可能超时 ⇒ 中间文件只用 `%TEMP%`，DXF 只作审计旁路。 |
 | **并发** | 多 agent 同图靠文档锁串行；实测有锁后 p95 从 11.7 s 降到 6.1 s，但**不会变快**，只保证不损坏、不丢失。 |
@@ -350,6 +352,7 @@ python tests\cross_app_diff.py --read a=tmp\compare\zwcad16\read.json --read b=t
 
 | 文档 | 内容 |
 |---|---|
+| [guide.html](guide.html) | **用户使用说明**（单文件 HTML，给想用它的人）：这是啥、怎么装、五分钟上手、16 条命令、7 个照抄任务、数据侧、安全模型、铁律坑、错误码排障、能力边界、FAQ、什么时候别用、给改造者 |
 | [SKILL.md](SKILL.md) | 命令语义、10 条铁律、错误码表、能力边界、性能基线（**先读这个**） |
 | [docs/M3-E2-writes.md](docs/M3-E2-writes.md) | `entity` 写原语契约：三趟校验、回滚、xdata 限制 |
 | [docs/M3-E3-stability.md](docs/M3-E3-stability.md) | 文档锁 / 忙态自愈 / 写前重锚定 / 挂死恢复的语义与实测 |

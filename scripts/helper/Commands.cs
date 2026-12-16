@@ -26,8 +26,10 @@ namespace CadHelper
         {
             string k = args.Str("app", null);
             if (string.IsNullOrEmpty(k)) k = req.Str("app", null);
-            if (string.IsNullOrEmpty(k)) k = "any";   // -App any: resolve from the running instances
-            return k;
+            // the single normalization point: "gcad"/"浩辰"/"GStarCAD" -> gstarcad, "acad" ->
+            // autocad, "*"/"auto"/empty -> any. doctor/finish/HiddenAutomation/Stability all
+            // read the value through here, so they cannot disagree with AttachFor any more.
+            return Kinds.Normalize(k);
         }
 
         private static string OptStr(JMap args, string key)
@@ -61,9 +63,9 @@ namespace CadHelper
             JMap anyDetail = null;
             if (anyKind)
             {
-                // -App any: doctor must be able to explain BOTH families. Pick the unambiguous one for
-                // the capability probes; when it is ambiguous report the candidate list instead of
-                // guessing (the caller sees instanceError + detectionAll).
+                // -App any: doctor must be able to explain EVERY family. Pick the unambiguous one
+                // for the capability probes; when it is ambiguous report the candidate list instead
+                // of guessing (the caller sees instanceError + detectionAll).
                 string code;
                 string resolved = Cad.ResolveAnyKind(ctx, out anyDetail, out code);
                 if (resolved == null) { anyError = code; kind = "zwcad"; }
@@ -127,7 +129,8 @@ namespace CadHelper
             caps.Add("plot", "unverified");
             r.Add("capabilities", caps);
             r.Add("messageFilter", MessageFilter.LastHResult);
-            r.Add("processes", Procs.Zwcad());
+            // -App any: list every family (so an ambiguous box shows what is actually running).
+            r.Add("processes", Procs.Family(anyKind ? "any" : kind));
 
             JMap st = State.Load();
             r.Add("session", st.Get("session"));
@@ -136,14 +139,24 @@ namespace CadHelper
 
             if (anyError != null)
             {
+                List<string> liveFamilies = new List<string>();
+                if (anyDetail != null)
+                {
+                    foreach (string fam in Kinds.Families)
+                    {
+                        List<object> bucket = anyDetail.List(fam);
+                        if (bucket != null && bucket.Count > 0) liveFamilies.Add(fam);
+                    }
+                }
                 r.Add("instanceFound", false);
                 r.Add("instanceError", anyError);
                 ctx.AppMap = null;
                 ctx.Result = r;
                 throw new CadError(anyError,
                     anyError == "AMBIGUOUS_PRODUCT"
-                        ? "both a ZWCAD and an AutoCAD instance are running, so -App any cannot tell which one is meant"
-                        : "no ZWCAD and no AutoCAD instance is running",
+                        ? "several CAD families are running (" + string.Join(", ", liveFamilies.ToArray())
+                          + "), so -App any cannot tell which one is meant"
+                        : "no ZWCAD, AutoCAD or GStarCAD instance is running",
                     "pass -App zwcad|autocad|gstarcad (plus -ProgId when several versions of that product run); see appAnyDetail for the candidate list",
                     Json.Write(anyDetail));
             }
@@ -159,7 +172,7 @@ namespace CadHelper
                 if (e.Code == "MULTI_PRODUCT")
                 {
                     r.Add("instanceError", "MULTI_PRODUCT");
-                    ctx.Warn("MULTI_PRODUCT", "several ZWCAD/AutoCAD builds are running; pass -ProgId or -App to pick one");
+                    ctx.Warn("MULTI_PRODUCT", "several CAD builds are running; pass -ProgId or -App to pick one");
                 }
                 throw e;
             }
@@ -344,8 +357,9 @@ namespace CadHelper
             bool wantNew = args.Bool("new", false);
             string docArg = DocArg(req, args);
 
-            // -App any: when both families run, the drawing that is ALREADY OPEN decides - that is the
-            // whole point of "open this document" (no second copy in the wrong CAD, no asking the user).
+            // -App any: when several families run, the drawing that is ALREADY OPEN decides - that
+            // is the whole point of "open this document" (no second copy in the wrong CAD, no
+            // asking the user).
             Cad cad = Cad.AttachFor(req, args, ctx, docArg);
             kind = ctx.Kind;
             ctx.AppMap = cad.AppInfo();
@@ -746,7 +760,9 @@ namespace CadHelper
         public static JMap Finish(JMap req, JMap args, Ctx ctx)
         {
             bool quit = args.Bool("quit", false);
-            int procsBefore = Procs.ZwcadCount();
+            // count the family this request is about, not always ZWCAD: a GstarCAD/AutoCAD run used
+            // to report processesBefore=0 and thereby "no leftovers" whatever was actually running.
+            int procsBefore = Procs.FamilyCount(Kind(req, args));
             JMap st = State.Load();
             JMap sess = State.Session(st);
             JMap caps = State.Captions(st);

@@ -17,6 +17,9 @@ namespace CadHelper
     // ======================================================================================
     internal static class Procs
     {
+        // ZWCAD-only scan, kept for callers/tests that still ask about that one family.
+        // doctor/finish no longer use it: they go through Family()/FamilyCount(kind) so GstarCAD
+        // and AutoCAD are counted too.
         public static List<object> Zwcad()
         {
             List<object> found = new List<object>();
@@ -49,17 +52,9 @@ namespace CadHelper
         /// <summary>Processes of the product family we drive: "acad" for AutoCAD, "gcad" for
         /// GstarCAD (浩辰CAD's executable is gcad.exe), "zwcad" for ZWCAD. "any"/empty counts ALL
         /// families (that is what `-App any` means once a request never named a product, and what
-        /// `finish` must sweep then).</summary>
+        /// `finish` must sweep then). The needles live in Kinds so the offline tests cover them.</summary>
         public static List<object> Family(string kind)
         {
-            bool any = string.IsNullOrEmpty(kind) || kind.Trim().Length == 0
-                || kind.Trim().Equals("any", StringComparison.OrdinalIgnoreCase)
-                || kind.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
-            string kk = (kind ?? "").ToLowerInvariant();
-            bool acad = !any && kk.IndexOf("autocad", StringComparison.Ordinal) >= 0;
-            bool gstar = !any && !acad && (kk.IndexOf("gstarcad", StringComparison.Ordinal) >= 0
-                || kk.IndexOf("gcad", StringComparison.Ordinal) >= 0);
-            string needle = any ? null : (acad ? "acad" : (gstar ? "gcad" : "zwcad"));
             List<object> found = new List<object>();
             try
             {
@@ -68,11 +63,7 @@ namespace CadHelper
                     try
                     {
                         string nm = p.ProcessName;
-                        string low = nm == null ? "" : nm.ToLowerInvariant();
-                        bool hit = needle == null
-                            ? (low.Contains("acad") || low.Contains("gcad") || low.Contains("zwcad"))
-                            : low.Contains(needle);
-                        if (hit)
+                        if (Kinds.ProcessMatches(nm, kind))
                         {
                             JMap m = new JMap();
                             m.Add("name", nm);
@@ -94,11 +85,6 @@ namespace CadHelper
         internal static List<object> HiddenAutomation(string kind)
         {
             List<object> list = new List<object>();
-            bool any = string.IsNullOrEmpty(kind) || kind.Trim().Length == 0
-                || kind.Trim().Equals("any", StringComparison.OrdinalIgnoreCase)
-                || kind.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
-            bool acad = !any && (kind ?? "").IndexOf("autocad", StringComparison.OrdinalIgnoreCase) >= 0;
-            string needle = any ? null : (acad ? "acad" : "zwcad");
             try
             {
                 using (System.Management.ManagementObjectSearcher searcher = new System.Management.ManagementObjectSearcher(
@@ -112,11 +98,7 @@ namespace CadHelper
                             string exePath = mo["ExecutablePath"] as string;
                             int pid = Convert.ToInt32(mo["ProcessId"], CultureInfo.InvariantCulture);
                             if (cmdline == null) continue;
-                            bool cmdHit = needle == null
-                                ? (cmdline.IndexOf("acad", StringComparison.OrdinalIgnoreCase) >= 0
-                                   || cmdline.IndexOf("zwcad", StringComparison.OrdinalIgnoreCase) >= 0)
-                                : cmdline.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
-                            if (!cmdHit) continue;
+                            if (!Kinds.ProcessMatches(cmdline, kind)) continue;
                             bool automation = cmdline.IndexOf("Automation", StringComparison.OrdinalIgnoreCase) >= 0
                                 || cmdline.IndexOf("-Embedding", StringComparison.OrdinalIgnoreCase) >= 0;
                             if (!automation) continue;

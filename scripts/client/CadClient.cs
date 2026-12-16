@@ -1084,7 +1084,8 @@ namespace CadClient
             }
 
             // -App default: "any" = the helper resolves from the running instances (single family), or
-            // from the drawing that is already open (both families). -App zwcad|autocad still forces one.
+            // from the drawing that is already open (several families). -App zwcad|autocad|gstarcad
+            // still forces one.
             string appKind = opts.ContainsKey("app") ? opts["app"] : "any";
             string docArg = null;
             if (opts.ContainsKey("doc")) docArg = opts["doc"];

@@ -2,8 +2,8 @@
 //
 // Moved verbatim out of CadHelper.cs (plan 5.1 batch 2, 2026-11-05; pure move). Contains
 // Cad plus its nested product helpers ProdInfo and ProgChoice. Cad attaches to the running
-// ZWCAD/AutoCAD through late binding, resolves which drawing a request targets and never
-// saves anything. No logic, visibility, field order or comment text was changed.
+// ZWCAD/AutoCAD/GstarCAD through late binding, resolves which drawing a request targets and
+// never saves anything. The CAD-free family rules it delegates to live in Kinds.cs.
 
 using System;
 using System.Collections.Generic;
@@ -481,32 +481,27 @@ namespace CadHelper
         // Product families are separate COM identities, so "which CAD is this request about" is a
         // real question. `-App any` (now the default) resolves it without asking the user:
         //   * exactly one family is running -> that one (AutoCAD versions are told apart by process);
-        //   * both families are running    -> only the TARGET DOCUMENT can decide: the family that
-        //                                     already has that file open wins, otherwise we refuse
-        //                                     to guess (AMBIGUOUS_PRODUCT with the candidate list);
+        //   * two or more families are running -> only the TARGET DOCUMENT can decide: the family
+        //                                     that already has that file open wins, otherwise we
+        //                                     refuse to guess (AMBIGUOUS_PRODUCT + candidate list);
         //   * nothing is running           -> NO_INSTANCE (and -Launch alone cannot pick a family).
+        // The pure half of this lives in Kinds.cs; these wrappers keep the call sites unchanged.
 
         internal static bool IsAnyKind(string kind)
         {
-            if (string.IsNullOrEmpty(kind)) return true;
-            string k = kind.Trim().ToLowerInvariant();
-            return k == "any" || k == "auto" || k == "*";
+            return Kinds.IsAny(kind);
         }
 
         /// <summary>Canonical family name for a user-typed -App value: "gcad", "浩辰", "GStarCAD"
         /// all mean gstarcad; "acad" means autocad. Everything else is returned lowercased.</summary>
         internal static string NormalizeKind(string kind)
         {
-            string k = (kind == null ? "" : kind.Trim().ToLowerInvariant());
-            if (k.Length == 0) return "any";
-            if (k == "gstarcad" || k == "gcad" || k == "浩辰" || k == "浩辰cad") return "gstarcad";
-            if (k == "acad") return "autocad";
-            return k;
+            return Kinds.Normalize(kind);
         }
 
         /// <summary>Every product family this tool can drive. Adding a family here (plus its
         /// KnownProducts/UnversionedProgId/ClassifyProcess branches) is all `-App any` needs.</summary>
-        internal static readonly string[] Families = new string[] { "zwcad", "autocad", "gstarcad" };
+        internal static readonly string[] Families = Kinds.Families;
 
         /// <summary>Running instances of ALL families, each entry tagged with its kind.</summary>
         internal static List<JMap> DetectRunningBoth()
@@ -532,17 +527,6 @@ namespace CadHelper
         internal static JMap FindRunningDocOwner(string wantedDoc, Ctx ctx)
         {
             if (string.IsNullOrEmpty(wantedDoc)) return null;
-            string wantFull = null;
-            string wantName = null;
-            try
-            {
-                if (System.IO.Path.IsPathRooted(wantedDoc)) wantFull = NormalizeDocPath(wantedDoc);
-                wantName = System.IO.Path.GetFileName(wantedDoc);
-            }
-            catch (Exception) { }
-            if (wantName == null) wantName = wantedDoc;
-            if (wantFull != null) wantName = null;   // an absolute path is matched strictly
-
             List<JMap> running = DetectRunningBoth();
             for (int i = 0; i < running.Count; i++)
             {
@@ -572,11 +556,7 @@ namespace CadHelper
                         if (doc == null) continue;
                         string full = Com.Str(Com.TryGet(doc, "FullName"));
                         string name = Com.Str(Com.TryGet(doc, "Name"));
-                        bool hit = wantFull != null
-                            ? (full != null && string.Equals(NormalizeDocPath(full), wantFull, StringComparison.OrdinalIgnoreCase))
-                            : (string.Equals(name, wantName, StringComparison.OrdinalIgnoreCase)
-                               || (full != null && string.Equals(System.IO.Path.GetFileName(full), wantName, StringComparison.OrdinalIgnoreCase)));
-                        if (!hit) continue;
+                        if (!Kinds.DocMatches(wantedDoc, full, name)) continue;
                         JMap found = new JMap();
                         found.Add("found", true);
                         found.Add("kind", kind);
@@ -593,45 +573,11 @@ namespace CadHelper
             return null;
         }
 
-        private static string NormalizeDocPath(string p)
-        {
-            if (string.IsNullOrEmpty(p)) return "";
-            string s = p.Trim();
-            try { s = System.IO.Path.GetFullPath(s); } catch (Exception) { }
-            return s.Replace('/', '\\').TrimEnd('\\');
-        }
-
         /// <summary>Resolve `-App any` when no target document can decide: exactly one family running
         /// wins, two or more families are an error, none is NO_INSTANCE. Never launches anything.</summary>
         internal static string ResolveAnyKind(Ctx ctx, out JMap detail, out string errorCode)
         {
-            detail = new JMap();
-            errorCode = null;
-            List<JMap> running = DetectRunningBoth();
-            Dictionary<string, List<object>> buckets = new Dictionary<string, List<object>>(StringComparer.OrdinalIgnoreCase);
-            for (int f = 0; f < Families.Length; f++) buckets[Families[f]] = new List<object>();
-            for (int i = 0; i < running.Count; i++)
-            {
-                JMap r = running[i];
-                JMap m = new JMap();
-                m.Add("product", r.Str("product", null));
-                m.Add("pid", r.Int("pid", 0));
-                m.Add("title", r.Str("title", null));
-                string fk = r.Str("kind", "zwcad");
-                List<object> bucket;
-                if (!buckets.TryGetValue(fk, out bucket)) { bucket = new List<object>(); buckets[fk] = bucket; }
-                bucket.Add(m);
-            }
-            List<string> withInstance = new List<string>();
-            for (int f = 0; f < Families.Length; f++)
-            {
-                detail.Add(Families[f], buckets[Families[f]]);
-                if (buckets[Families[f]].Count > 0) withInstance.Add(Families[f]);
-            }
-            if (withInstance.Count == 0) { errorCode = "NO_INSTANCE"; return null; }
-            if (withInstance.Count == 1) return withInstance[0];
-            errorCode = "AMBIGUOUS_PRODUCT";
-            return null;
+            return Kinds.ResolveAnyKindFrom(DetectRunningBoth(), out detail, out errorCode);
         }
 
         /// <summary>Attach for one request: honours -App zwcad|autocad|gstarcad (explicit),
@@ -716,10 +662,22 @@ namespace CadHelper
                     m.Add("suggestedProgId", SuggestProgId(kind, lab));
                     prods.Add(m);
                 }
+                // the hint lists the ProgIDs the caller can actually pass for THIS family, so it
+                // stays right for ZWCAD (2 builds), AutoCAD (any version) and GstarCAD alike
+                List<string> hints = new List<string>();
+                for (int i = 0; i < prods.Count; i++)
+                {
+                    JMap pm = prods[i] as JMap;
+                    string sug = pm == null ? null : pm.Str("suggestedProgId", null);
+                    if (!string.IsNullOrEmpty(sug) && !hints.Contains(sug)) hints.Add(sug);
+                }
+                string choices = hints.Count == 0
+                    ? "<versioned ProgID>"
+                    : "<" + string.Join("|", hints.ToArray()) + ">";
                 throw new CadError("MULTI_PRODUCT",
                     "two different CAD products are running (" + string.Join("; ", names.ToArray())
                     + "); refusing to guess which one to drive",
-                    "pass -ProgId <ZWCAD.Application.16|ZWCAD.Application.2025> to choose, or close one of them",
+                    "pass -ProgId " + choices + " to choose, or close one of them",
                     Json.Write(prods));
             }
 

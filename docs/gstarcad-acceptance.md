@@ -2,7 +2,7 @@
 
 > 起因：本机装了浩辰CAD 2025，但工具只认中望 / AutoCAD，`-App any` 与 `doctor` 完全看不到它。
 > 环境：浩辰CAD 2025，`F:\浩辰CAD 2025\gcad.exe`；同机另有中望 Classic 16、中望 2025 的注册残留。
-> 结论：**产品识别、ProgID 发现、标签反推、COM 能力探测全部通过**；**图纸读写/撤销/LISP 快路径尚未实机验收**（见 §四）。
+> 结论：**产品识别、ProgID 发现、标签反推、COM 能力探测全部通过**；**图纸读写 / 撤销 / LISP 快路径 / `finish -Quit` 已于 2026-12-16 真机验收通过**（见 §四）。
 
 ## 一、验收结论
 
@@ -28,7 +28,7 @@
 - **可执行文件名是 `gcad.exe`，不是 `gstarcad.exe`** —— 进程扫描与 exe 黑名单都必须按 `gcad` 匹配，否则永远探测不到。
 - 与 AutoCAD 的关键差异：浩辰**没有 `SECURELOAD` / `TRUSTEDPATHS` 机制**，LISP 注入不受信任目录门禁约束（`LispTrust.CanInject` 对非 AutoCAD 族直接返回 true）。
 
-## 三、实现（4 个文件 + 文档）
+## 三、实现（6 个文件 + 文档）
 
 | 位置 | 改动 |
 |---|---|
@@ -40,17 +40,30 @@
 
 设计取舍：没有为浩辰复制一套 `KnownProducts/DetectRunning/Attach` 分支，而是把"产品族"抽成 `Cad.Families[]` 数组 + `NormalizeKind()` 别名归一（`gcad` / `浩辰` / `浩辰cad` → `gstarcad`）。以后再加一族（BricsCAD 等）只需：`Families` 加一项、`KnownProducts` 加分支、`ClassifyProcess` 加识别、`Procs.Family` 加 needle。
 
-## 四、**未**验收的部分（重要）
+## 四、真机验收（2026-12-16 执行）
 
-按项目铁律「对用户正在编辑的图纸只读；起实例类测试只在自己 launch 的空图上做」，本次**没有启动任何 CAD**，因此以下未经验证：
+按项目铁律「对用户正在编辑的图纸只读；起实例类测试只在自己 launch 的空图上做」，2026-12-16 在用户确认并关闭自己的浩辰会话后，用 repo 外副本 `D:\tmp\cadrun`（见 §五 环境备注二）跑完整流程。**全程没有触碰任何用户图纸**：写入只落在工具新建的空图 `Drawing3.dwg` 与夹具 `tests\bench\fixtures\acad-oldpoly.dxf` 上。
 
-- `open -Doc x.dwg -App gstarcad` 的附着；`read` / `query` / `info`
-- `entity` 写入 + 回读校验 + `undo -Token`
-- `SaveAs` DXF（`saveasDxf`）
-- LISP 快路径（`LispScan` / `LispTemplate` 在浩辰的 AutoLISP 子集上是否逐条可用）；失败会走既有的 `LISP_FILE_FALLBACK` 回退 COM，不会静默出错
-- `finish` 对浩辰实例的 `-Quit` 语义（浩辰是否像 AutoCAD 一样支持 `Application.Quit` 后正常退出）
+| 步骤 | 命令 | 实测 |
+|---|---|---|
+| 起空图 | `open -New -App gstarcad` | ✅ `Drawing2.dwg`；`app=浩辰CAD 2025`、`progId=GStarCAD.Application.25`、`mappedBy=process`；8.3 s（含冷启动） |
+| 文档列表 | `status` | ✅ 3 个文档（Drawing1/2/3），均 `saved:true`、非只读 |
+| 读 | `read -Doc Drawing3.dwg` | ✅ `readPath:"com"`，0 实体 |
+| 文档信息 | `info -Doc Drawing3.dwg` | ✅ `insunits:4`、1 个图层、2 个文字样式、`blocks:3` / `layouts:3` |
+| 写 | `entity -Doc Drawing3.dwg -Items items-add.json`（line + circle + text） | ✅ `applied:3`、`verify.ok:true`，句柄 `2A8/2AA/2AB`；`timings{pass1:21ms, pass2:1224ms, readback:103ms}` |
+| 回读 | `query -Layer AI-ACC -Mode geom` | ✅ 3 条：line `(0,0)-(100,50)`、circle `center(200,100) r=25`、text `CAD-COOPERATE ACCEPT` |
+| 撤销 | `undo -Token u-20261216-171333-8c47` | ✅ `removed:3`、`countBefore:3 → countAfter:0`、`verify.ok:true`；撤销后 `read` 回到 0 |
+| DXF 读入 | `open -Doc tests\bench\fixtures\acad-oldpoly.dxf` | ✅ `count:6`（2×AcDb2dPolyline + AcDbPolyline + 2×BlockReference + Text） |
+| LISP 快路径 | `read -Mode summary -ForceLispFile -LispThreshold 1` | ✅ `readPath:"lisp-file"`，6 个实体与 COM 读一致（句柄集合相同、顺序相反）；`lispFile{inject:334ms, parse:11ms, bytes:191, decodedAs:"GBK/936"}` |
+| 退出 | `finish -Quit -TimeoutSec 30` | ✅ `ours:true`、`docsClosed:3`、`processesAfter:0`、`forcedKill:false`、`processWaitMs:2138`；进程确实消失 |
 
-验收方式（待做）：`open -New -App gstarcad` 起一张空图 → `entity` add line/circle/text → 回读 → `undo` → `finish -Quit`（只退本次 launch 的实例）。**必须在用户知情、且用户自己的图纸已保存的情况下进行。**
+结论：浩辰的 COM 面与 AutoCAD 同构到「几乎不用特判」的程度——写入三趟（校验 / 应用 / 回读）与撤销组、`Document.Close(false)` + `Application.Quit` 都按既有纪律工作；AutoLISP 侧的 `entnext` 扫盘（`lisp-file`）也直接可用，没有触发 `LISP_FILE_FALLBACK`。
+
+### 仍未覆盖 / 已更正的验收项
+
+1. **`saveasDxf` 没有对应命令**：`doctor` 的 `capabilities.saveasDxf` 只是能力声明，命令面（`doctor|status|open|info|read|section|undo|hint|finish|entity|query|snapshot|diff`）里没有导出 DXF 的入口。原清单里的「SaveAs DXF」改为「DXF 读入」（已验，见上表）；要真验导出得先加命令。
+2. **`-App any` 多族同开时的文档归属**：本机只有浩辰在跑（中望只剩注册残留），这条只能靠 `KindsTests` 的 `PickKindFor` / `DocMatches` 断言与 `-App any` 单族解析（`appAnyDetail{gstarcad:1}`）间接保证，未做真机双族同开。
+3. **`-Launch` 在已有实例运行时不另起实例**：它附着到现有会话（`launched:false`）。所以验收时先在用户会话里新开了一张空图——正确做法是先让用户关掉自己的 CAD 再起独立实例，否则探测会打在用户正在编辑的进程上。
 
 ## 五、复跑命令
 
@@ -64,4 +77,17 @@ bin\CadClient.exe doctor -App zwcad # 回归基线
 powershell -File tests\selftest_lisp.ps1
 ```
 
-> 环境备注（本机特有，与代码无关）：本机装了 DGS 透明加密客户端，**新编译出的 `CadHelper.exe` 首次写入 `%LOCALAPPDATA%\Temp\cad-cooperate\` 会被拒绝（access denied）**，表现为 helper 退出码 2 且不写 response 文件。绕过办法是把 `TEMP`/`TMP` 指到别处再跑，例如 `set TEMP=D:\tmp&& bin\CadClient.exe doctor`。已在安装版上复现，与本改动无关。
+> 环境备注一（本机特有，与代码无关）：本机装了 DGS 透明加密客户端，**新编译出的 `CadHelper.exe` 首次写入 `%LOCALAPPDATA%\Temp\cad-cooperate\` 会被拒绝（access denied）**，表现为 helper 退出码 2 且不写 response 文件。把 `TEMP`/`TMP` 指到别处能缓解，但**不够**——见下一条。
+>
+> 环境备注二（2026-12-16 实测，重要）：**repo 目录里编译出的 `CadHelper.exe` 会被 DGS 客户端沙箱化**——它写任何响应文件都 `access denied`，且 `Process.GetProcesses()` / `GetProcessesByName()` 一律返回空；表现为 `-App any` 恒 `NO_INSTANCE`、`finish` 的 `processes` 恒 `[]`，而**同一个 exe 复制到 repo 外立刻正常**。所以「repo 内 helper 看不见 CAD」不是代码问题，别去代码里找。
+>
+> 复跑真机验收时把仓库复制到 repo 外再跑（5.6 MB，够用）：
+>
+> ```powershell
+> robocopy D:\repositories\cadtmp D:\tmp\cadrun /E /XD .git tmp tmp2 tmp3 bin\cache
+> cd D:\tmp\cadrun
+> $env:TEMP='D:\tmp\t'; $env:TMP='D:\tmp\t'
+> bin\CadClient.exe doctor -App gstarcad
+> ```
+>
+> 注意：`open -New -Launch` 在**已有浩辰实例运行**时不会另起实例，而是附着到用户会话并在其中新开空图；跑验收前请先确认用户已保存并关闭自己的 CAD。

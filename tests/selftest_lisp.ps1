@@ -19,7 +19,10 @@
 #      (JMap/CadError/Ctx, Json round-trip, State's in-memory session/token helpers)
 #   6. compile tests\coreself\ComCmdTests.cs + scripts\helper\{Core,Com,Cmd}.cs         -> tmp\lispwire\
 #      (COM late-binding via reflection on POCOs, retry policy, Cmd's prompt/bracket guards)
-#   7. run all suites, forward their PASS/FAIL lines, exit 1 when a suite fails to compile or
+#   7. compile tests\coreself\KindsTests.cs + scripts\helper\{Core,Json,Kinds}.cs        -> tmp\lispwire\
+#      (product-family rules: -App alias normalization, process needles, which family is
+#       running, document matching - pure strings/JMaps, no CAD, no COM, no WMI)
+#   8. run all suites, forward their PASS/FAIL lines, exit 1 when a suite fails to compile or
 #      reports at least one FAIL.
 #
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tests\selftest_lisp.ps1
@@ -129,6 +132,16 @@ $suites = @(
             (Join-Path $helperDir 'Core.cs'),
             (Join-Path $helperDir 'Com.cs'),
             (Join-Path $helperDir 'Cmd.cs')
+        )
+    },
+    [ordered]@{
+        Name    = 'KindsTests'
+        Exe     = (Join-Path $outDir 'KindsTests.exe')
+        Sources = @(
+            (Join-Path $coreTests 'KindsTests.cs'),
+            (Join-Path $helperDir 'Core.cs'),
+            (Join-Path $helperDir 'Json.cs'),
+            (Join-Path $helperDir 'Kinds.cs')
         )
     }
 )

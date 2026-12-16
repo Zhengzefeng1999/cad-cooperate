@@ -46,16 +46,20 @@ namespace CadHelper
 
         public static int ZwcadCount() { return Zwcad().Count; }
 
-        /// <summary>Processes of the product family we drive: "acad" for AutoCAD, "zwcad" for ZWCAD.
-        /// "any"/empty counts BOTH families (that is what `-App any` means once a request never named a
-        /// product, and what `finish` must sweep then).</summary>
+        /// <summary>Processes of the product family we drive: "acad" for AutoCAD, "gcad" for
+        /// GstarCAD (浩辰CAD's executable is gcad.exe), "zwcad" for ZWCAD. "any"/empty counts ALL
+        /// families (that is what `-App any` means once a request never named a product, and what
+        /// `finish` must sweep then).</summary>
         public static List<object> Family(string kind)
         {
             bool any = string.IsNullOrEmpty(kind) || kind.Trim().Length == 0
                 || kind.Trim().Equals("any", StringComparison.OrdinalIgnoreCase)
                 || kind.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase);
-            bool acad = !any && (kind ?? "").IndexOf("autocad", StringComparison.OrdinalIgnoreCase) >= 0;
-            string needle = any ? null : (acad ? "acad" : "zwcad");
+            string kk = (kind ?? "").ToLowerInvariant();
+            bool acad = !any && kk.IndexOf("autocad", StringComparison.Ordinal) >= 0;
+            bool gstar = !any && !acad && (kk.IndexOf("gstarcad", StringComparison.Ordinal) >= 0
+                || kk.IndexOf("gcad", StringComparison.Ordinal) >= 0);
+            string needle = any ? null : (acad ? "acad" : (gstar ? "gcad" : "zwcad"));
             List<object> found = new List<object>();
             try
             {
@@ -66,7 +70,7 @@ namespace CadHelper
                         string nm = p.ProcessName;
                         string low = nm == null ? "" : nm.ToLowerInvariant();
                         bool hit = needle == null
-                            ? (low.Contains("acad") || low.Contains("zwcad"))
+                            ? (low.Contains("acad") || low.Contains("gcad") || low.Contains("zwcad"))
                             : low.Contains(needle);
                         if (hit)
                         {

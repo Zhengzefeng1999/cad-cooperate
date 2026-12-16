@@ -45,9 +45,27 @@ namespace CadHelper
     {
         private const string ProgIdRoot = "AutoCAD.Application";
 
+        // GstarCAD (浩辰CAD) registers the same shape as AutoCAD: a versioned ProgID per build
+        // ("GStarCAD.Application.25") plus an unversioned one ("GStarCAD.Application") that the last
+        // build started rewrites. Measured 2026-12-16 on 浩辰CAD 2025: both ProgIDs point at
+        // CLSID {69bce549-66ef-41c9-ac0a-968dad7cdf18} and LocalServer32 ends in "\gcad.exe
+        // /Automation" -- so one generic discovery routine serves both families.
+        private const string GstarProgIdRoot = "GStarCAD.Application";
+
         /// <summary>Installed AutoCAD builds, newest COM version first. Empty when the registry
         /// cannot be read at all (caller falls back to the documented default).</summary>
         public static List<RegProduct> AutoCadProducts()
+        {
+            return Discover(ProgIdRoot, "AutoCAD");
+        }
+
+        /// <summary>Installed GstarCAD (浩辰CAD) builds, newest COM version first.</summary>
+        public static List<RegProduct> GstarCadProducts()
+        {
+            return Discover(GstarProgIdRoot, "浩辰CAD");
+        }
+
+        private static List<RegProduct> Discover(string progIdRoot, string labelPrefix)
         {
             SortedDictionary<int, RegProduct> byVersion = new SortedDictionary<int, RegProduct>();
             string[] subs = null;
@@ -59,12 +77,12 @@ namespace CadHelper
                 {
                     string name = subs[i];
                     if (name == null) continue;
-                    if (!name.StartsWith(ProgIdRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!name.StartsWith(progIdRoot, StringComparison.OrdinalIgnoreCase)) continue;
                     // Official mapping (measured against Autodesk's ACADVER table): the ProgID suffix is
                     // ACADVER without the trailing ".0", so 2021 = ".24", 2022 = ".24.1", 2023 = ".24.2",
                     // 2024 = ".24.3", 2025 = ".25". One NN therefore covers several years and only the
                     // three-part form pins the year, so both shapes are enumerated (24 -> 240, 24.1 -> 241).
-                    string suffix = name.Substring(ProgIdRoot.Length).TrimStart('.');
+                    string suffix = name.Substring(progIdRoot.Length).TrimStart('.');
                     if (suffix.Length == 0) continue;                                // skip unversioned
                     int ver;
                     if (!ParseProgIdVersion(suffix, out ver)) continue;
@@ -76,7 +94,7 @@ namespace CadHelper
                     p.Clsid = ClsidOfProgId(name);
                     p.ExePath = ExeOfClsid(p.Clsid);
                     p.Label = LabelFromExe(p.ExePath);
-                    if (string.IsNullOrEmpty(p.Label)) p.Label = "AutoCAD " + ver.ToString(CultureInfo.InvariantCulture);
+                    if (string.IsNullOrEmpty(p.Label)) p.Label = labelPrefix + " " + ver.ToString(CultureInfo.InvariantCulture);
                     byVersion[ver] = p;
                 }
             }
@@ -136,13 +154,17 @@ namespace CadHelper
             return null;
         }
 
-        /// <summary>User-facing label from an acad.exe path: "...\\AutoCAD 2021\\acad.exe" ->
-        /// "AutoCAD 2021". Falls back to a year inside the path, else null (caller decides).</summary>
+        /// <summary>User-facing label from an executable path: "...\\AutoCAD 2021\\acad.exe" ->
+        /// "AutoCAD 2021", "F:\\浩辰CAD 2025\\gcad.exe" -> "浩辰CAD 2025". Falls back to a year inside
+        /// the path, else null (caller decides).</summary>
         public static string LabelFromExe(string exePath)
         {
             if (string.IsNullOrEmpty(exePath)) return null;
             Match m = Regex.Match(exePath, @"AutoCAD[ _-]*(\d{4})", RegexOptions.IgnoreCase);
             if (m.Success) return "AutoCAD " + m.Groups[1].Value;
+            // 浩辰CAD 2025 / GstarCAD 2025 / GstarCAD2025
+            m = Regex.Match(exePath, @"(?:浩辰\s*CAD|GstarCAD)[ _-]*(\d{4})", RegexOptions.IgnoreCase);
+            if (m.Success) return "浩辰CAD " + m.Groups[1].Value;
             return null;
         }
 
@@ -153,6 +175,9 @@ namespace CadHelper
             string c = NormalizeClsid(clsid);
             if (c == null) return null;
             List<RegProduct> list = AutoCadProducts();
+            for (int i = 0; i < list.Count; i++)
+                if (string.Equals(list[i].Clsid, c, StringComparison.OrdinalIgnoreCase)) return list[i].Label;
+            list = GstarCadProducts();
             for (int i = 0; i < list.Count; i++)
                 if (string.Equals(list[i].Clsid, c, StringComparison.OrdinalIgnoreCase)) return list[i].Label;
             return null;

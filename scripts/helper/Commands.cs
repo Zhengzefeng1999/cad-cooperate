@@ -144,7 +144,7 @@ namespace CadHelper
                     anyError == "AMBIGUOUS_PRODUCT"
                         ? "both a ZWCAD and an AutoCAD instance are running, so -App any cannot tell which one is meant"
                         : "no ZWCAD and no AutoCAD instance is running",
-                    "pass -App zwcad|autocad (plus -ProgId when several versions of that product run); see appAnyDetail for the candidate list",
+                    "pass -App zwcad|autocad|gstarcad (plus -ProgId when several versions of that product run); see appAnyDetail for the candidate list",
                     Json.Write(anyDetail));
             }
 

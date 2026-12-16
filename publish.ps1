@@ -28,6 +28,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $manifest = @(
     @{ src = 'SKILL.md';                                  dst = 'SKILL.md' }
     @{ src = 'README.md';                                 dst = 'README.md' }
+    @{ src = 'guide.html';                                dst = 'guide.html' }
     @{ src = 'docs\M3-E2-writes.md';                      dst = 'reference\writes.md' }
     @{ src = 'docs\M3-E3-stability.md';                   dst = 'reference\stability.md' }
     @{ src = 'docs\audit-rules.md';                       dst = 'reference\audit-rules.md' }
